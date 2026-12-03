@@ -18,6 +18,11 @@
   let S = boot.state;
   const catalog = boot.catalog;
   $('version').textContent = 'v' + boot.version;
+  // Plataforma no <html>: o CSS esconde o que so existe no Windows e ajusta detalhes do mac.
+  const IS_MAC = boot.platform === 'darwin';
+  document.documentElement.dataset.platform = boot.platform;
+  // Dicas de atalho: os textos usam as teclas do Windows; no mac viram as teclas do menu (ver main.js).
+  const keys = (s) => (IS_MAC ? s.replace('Ctrl+M', '⇧⌘M').replace('F11', '⌃⌘F').replace(/Ctrl[+ ]/g, '⌘') : s);
 
   const views = new Map(); // accountId -> { el, head, frame, wv, url, ready, status }
   let focusId = null;
@@ -74,6 +79,11 @@
     try { view.wv.setZoomFactor(g.zoom); } catch {}
   }
 
+  // Recarregar: se um link levou o painel para fora do site do jogo, volta para o jogo.
+  function reloadView(view) {
+    try { if (view?.offGame) view.wv.loadURL(view.url); else view?.wv?.reload(); } catch {}
+  }
+
   function panelButton(icon, title, onClick) {
     const b = el('button', 'pbtn state'); b.type = 'button'; b.title = title;
     b.appendChild(HubIcon(icon));
@@ -95,7 +105,7 @@
       if (sp) commit((d) => { const r = spaceRef(d, sp); if (r) { r.featured = acc.id; r.layout = 'destaque'; } });
     });
     view.btnMute = panelButton('sound', t('muteAccount'), () => commit((d) => { const a = d.accounts.find((x) => x.id === acc.id); if (a) a.muted = !a.muted; }));
-    view.btnReload = panelButton('reload', t('reload'), () => { try { view.wv.reload(); } catch {} });
+    view.btnReload = panelButton('reload', t('reload'), () => reloadView(view));
     view.btnFocus = panelButton('expand', t('expand'), () => toggleFocus(acc.id));
     view.btnSleep = panelButton(acc.hibernated ? 'sun' : 'moon', '', () => toggleHibernate(acc.id));
     view.btnMute.hidden = view.btnReload.hidden = acc.hibernated;
@@ -141,6 +151,8 @@
     wv.addEventListener('did-stop-loading', () => { showSkeleton(false); if (view.status === 'loading') setStatus(view, 'ok'); });
     wv.addEventListener('did-fail-load', (e) => { if (e.isMainFrame && e.errorCode !== -3) setStatus(view, 'error'); });
     wv.addEventListener('render-process-gone', () => { showSkeleton(true); setStatus(view, 'error'); view.startedAt = Date.now(); });
+    const gameOrigin = URL.canParse(g.url) ? new URL(g.url).origin : null;
+    wv.addEventListener('did-navigate', (e) => { view.offGame = !URL.canParse(e.url) || new URL(e.url).origin !== gameOrigin; });
     wv.addEventListener('page-title-updated', (e) => { head.title = e.title; });
     wv.addEventListener('page-favicon-updated', (e) => captureIcon(acc, e.favicons));
 
@@ -359,7 +371,12 @@
       items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
     }
   }, true);
-  window.addEventListener('blur', closeMenu);
+  // clique dentro de um jogo (webview) nao chega ao documento: a janela perde o foco e os menus fecham
+  window.addEventListener('blur', () => {
+    closeMenu();
+    // so fecha o painel de preferencias se o foco foi para um jogo, nao para o seletor de idioma dentro dele
+    if (!$('prefsPop').contains(document.activeElement)) $('prefsPop').hidePopover();
+  });
   $('drawer').addEventListener('scroll', closeMenu);
 
   function renderGames() {
@@ -539,7 +556,7 @@
     document.documentElement.lang = S.prefs.lang;
     // textos fixos do index.html
     document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = t(n.dataset.i18n); });
-    document.querySelectorAll('[data-i18n-title]').forEach((n) => { n.title = t(n.dataset.i18nTitle); });
+    document.querySelectorAll('[data-i18n-title]').forEach((n) => { n.title = keys(t(n.dataset.i18nTitle)); });
     document.querySelectorAll('[data-i18n-aria]').forEach((n) => { n.setAttribute('aria-label', t(n.dataset.i18nAria)); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((n) => { n.placeholder = t(n.dataset.i18nPlaceholder); });
     splitter.title = t('dragToResize');
@@ -853,7 +870,7 @@
     root: $('monitor'), t, el, views,
     getState: () => S,
     actions: {
-      reload: (id) => { try { views.get(id)?.wv?.reload(); } catch {} },
+      reload: (id) => reloadView(views.get(id)),
       toggleMute: (id) => commit((d) => { const a = d.accounts.find((x) => x.id === id); if (a) a.muted = !a.muted; }),
       toggleHibernate,
       clearCache: (id) => hub.clearAccountCache(id).then((ok) => ok && toast(t('cacheCleared'))),
@@ -887,6 +904,7 @@
   for (const [id, name] of Object.entries(icons)) $(id).replaceChildren(HubIcon(name));
   document.querySelector('#addGame .fab-icon').replaceWith(HubIcon('plus'));
   $('navMonitorIcon').replaceWith(HubIcon('chart'));
+  $('prefsIcon').appendChild(HubIcon('gear'));
   $('hubAddressIcon').replaceWith(HubIcon('search'));
   $('hubClose').replaceChildren(HubIcon('close'));
   $('hubClose').addEventListener('click', () => $('hubDialog').close());
