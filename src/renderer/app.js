@@ -79,6 +79,11 @@
     try { view.wv.setZoomFactor(g.zoom); } catch {}
   }
 
+  // Recarregar: se um link levou o painel para fora do site do jogo, volta para o jogo.
+  function reloadView(view) {
+    try { if (view?.offGame) view.wv.loadURL(view.url); else view?.wv?.reload(); } catch {}
+  }
+
   function panelButton(icon, title, onClick) {
     const b = el('button', 'pbtn state'); b.type = 'button'; b.title = title;
     b.appendChild(HubIcon(icon));
@@ -100,7 +105,7 @@
       if (sp) commit((d) => { const r = spaceRef(d, sp); if (r) { r.featured = acc.id; r.layout = 'destaque'; } });
     });
     view.btnMute = panelButton('sound', t('muteAccount'), () => commit((d) => { const a = d.accounts.find((x) => x.id === acc.id); if (a) a.muted = !a.muted; }));
-    view.btnReload = panelButton('reload', t('reload'), () => { try { view.wv.reload(); } catch {} });
+    view.btnReload = panelButton('reload', t('reload'), () => reloadView(view));
     view.btnFocus = panelButton('expand', t('expand'), () => toggleFocus(acc.id));
     view.btnSleep = panelButton(acc.hibernated ? 'sun' : 'moon', '', () => toggleHibernate(acc.id));
     view.btnMute.hidden = view.btnReload.hidden = acc.hibernated;
@@ -146,6 +151,8 @@
     wv.addEventListener('did-stop-loading', () => { showSkeleton(false); if (view.status === 'loading') setStatus(view, 'ok'); });
     wv.addEventListener('did-fail-load', (e) => { if (e.isMainFrame && e.errorCode !== -3) setStatus(view, 'error'); });
     wv.addEventListener('render-process-gone', () => { showSkeleton(true); setStatus(view, 'error'); view.startedAt = Date.now(); });
+    const gameOrigin = URL.canParse(g.url) ? new URL(g.url).origin : null;
+    wv.addEventListener('did-navigate', (e) => { view.offGame = !URL.canParse(e.url) || new URL(e.url).origin !== gameOrigin; });
     wv.addEventListener('page-title-updated', (e) => { head.title = e.title; });
     wv.addEventListener('page-favicon-updated', (e) => captureIcon(acc, e.favicons));
 
@@ -863,7 +870,7 @@
     root: $('monitor'), t, el, views,
     getState: () => S,
     actions: {
-      reload: (id) => { try { views.get(id)?.wv?.reload(); } catch {} },
+      reload: (id) => reloadView(views.get(id)),
       toggleMute: (id) => commit((d) => { const a = d.accounts.find((x) => x.id === id); if (a) a.muted = !a.muted; }),
       toggleHibernate,
       clearCache: (id) => hub.clearAccountCache(id).then((ok) => ok && toast(t('cacheCleared'))),
